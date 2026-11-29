@@ -27,3 +27,16 @@ services:
       - /data/reimburse-ai/data:/app/data
       # 持久化原始发票与挂载的凭证附件
       - /data/reimburse-ai/uploads:/app/uploads
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+        reservations:
+          cpus: "0.10"
+          memory: 128M
