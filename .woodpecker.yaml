@@ -2,7 +2,9 @@
 # 触发策略（仅 tag + manual，日常 push 不触发）：
 #   1. tag: 推送 v* 标签（正式发版）
 #   2. manual: Woodpecker 页面手动触发（可填 deploy_tag 变量指定版本，默认 latest）
-# 链路：同步代码到宿主机 /opt/code/reimburse-ai -> 构建 -> 推内网 registry(固定版本+latest 双 tag) -> compose 拉起 -> 健康验证
+# 链路：构建（代码目录 /opt/code/reimburse-ai）-> 推内网 registry(固定版本+latest 双 tag)
+#       -> 在部署目录 /opt/deploy/reimburse-ai 用 compose 拉起 -> 健康验证
+# 部署产物（compose）在 /opt/deploy/reimburse-ai；代码仓只放代码
 when:
   - event: tag
     ref: refs/tags/v*
@@ -18,8 +20,9 @@ steps:
     commands:
       # 确保持久化目录存在（保留已有 data 与 uploads 数据）
       - mkdir -p /opt/code/reimburse-ai/data /opt/code/reimburse-ai/uploads
-      # 将当前检出的构建文件同步至宿主机部署目录
-      - cp -rf app scripts Dockerfile docker-compose.yml requirements.txt run.py /opt/code/reimburse-ai/
+      # 把构建所需代码同步到宿主构建目录；**不拷 docker-compose.yml**
+      # （compose 属部署产物，真源在 /opt/deploy/reimburse-ai，拷回来会重造违规）
+      - cp -rf app scripts Dockerfile requirements.txt run.py /opt/code/reimburse-ai/
       # tag 事件用 CI_COMMIT_TAG；manual 用页面参数 deploy_tag（大小写都认，Deploy variables 填 deploy_tag=vX.Y.Z）
       - >-
         if [ -n "$${CI_COMMIT_TAG}" ]; then echo "$${CI_COMMIT_TAG}"; elif [ -n "$${deploy_tag:-}" ]; then echo "$${deploy_tag}"; elif [ -n "$${DEPLOY_TAG:-}" ]; then echo "$${DEPLOY_TAG}"; else echo latest; fi | tr -d ' ' > /tmp/release_tag
@@ -55,11 +58,12 @@ steps:
       - build-and-push-image
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/deploy/reimburse-ai:/opt/deploy/reimburse-ai
       - /opt/code/reimburse-ai:/opt/code/reimburse-ai
     commands:
-      - cd /opt/code/reimburse-ai
+      - cd /opt/deploy/reimburse-ai
       # compose 用同 digest 的版本镜像拉起（IMAGE_TAG 默认 latest）
-      - RELEASE_TAG=$$(cat .release_tag); IMAGE_TAG=$${RELEASE_TAG} docker compose up -d --force-recreate
+      - RELEASE_TAG=$$(cat /opt/code/reimburse-ai/.release_tag); IMAGE_TAG=$${RELEASE_TAG} docker compose up -d --force-recreate
       - docker compose ps
       # 健康验证：等容器 HEALTHCHECK 变 healthy，最多 150 秒
       - >-
