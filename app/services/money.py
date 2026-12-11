@@ -1,5 +1,6 @@
 """金额与日期工具：全库金额使用整数分，避免浮点误差。"""
 
+import os
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
@@ -46,7 +47,12 @@ def cents_to_text(cents) -> str:
 
 
 def today_local() -> date:
-    """返回 Asia/Shanghai 的今天。"""
+    """返回 Asia/Shanghai 的今天；测试可通过环境变量固定时钟以避免用例随时间漂移。"""
+    pinned = os.environ.get("REIMBURSE_TEST_TODAY", "").strip()
+    if pinned:
+        parsed = parse_date(pinned)
+        if parsed:
+            return parsed
     return datetime.now(APP_TZ).date()
 
 

@@ -1,5 +1,6 @@
 """归属月、应收状态机、批次撤回与批次到账日期。"""
 
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -297,8 +298,9 @@ def test_batch_payment_explicit_date_and_default_today(client, auth, test_db):
     paid2 = client.post(f"/api/batches/{batch2}/payment", json={"note": "批次到账"}, headers=auth)
     assert paid2.status_code == 200, paid2.text
     today = today_str()
-    shanghai = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
-    assert today == shanghai
+    # 与全局固定时钟一致（conftest 通过 REIMBURSE_TEST_TODAY 固定），不再直接读真实墙上时间
+    expected = os.environ.get("REIMBURSE_TEST_TODAY") or datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    assert today == expected
     detail2 = client.get(f"/api/receivables/{second['id']}", headers=auth).json()
     assert detail2["paid_on"] == today
     payments = client.get("/api/payments", headers=auth).json()

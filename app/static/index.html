@@ -341,7 +341,7 @@
                 <div class="text-sm font-bold text-slate-900">采集收件箱</div>
               </div>
               <div class="flex flex-wrap items-center gap-2">
-                <div class="w-52"><select-field v-model="uploadCompanyId" :options="companyOptions('上传时先不选公司')"></select-field></div>
+                <div class="w-52"><select-field v-model="uploadCompanyId" :options="companyOptions('上传时先不选公司')" @change="rememberCompany"></select-field></div>
                 <button @click="openCameraUpload" :disabled="isPending('upload')" class="sm:hidden px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">拍照上传</button>
               </div>
             </div>
@@ -432,7 +432,7 @@
                         核销按下方明细的归属月（{{ [...new Set(d.reimbursement_match.allocations.map(a => a.period).filter(Boolean))].join('、') }}）；此处的「{{ d.period }}」仅在「仍记为应收」时使用。
                       </div>
                     </div>
-                    <div class="mt-1.5"><select-field v-model="d.company_id" compact :options="companyOptions('选择公司（必填）')" @change="saveDraft(d,{company_id:d.company_id})"></select-field></div>
+                    <div class="mt-1.5"><select-field v-model="d.company_id" compact :options="companyOptions('选择公司（必填）')" @change="onDraftCompanyChange(d)"></select-field></div>
                   </div>
                 </div>
                 <div v-if="d.duplicates && d.duplicates.length" class="mt-2 text-[10px] text-rose-700 bg-rose-50 border border-rose-100 rounded px-2 py-1">
@@ -2520,6 +2520,10 @@ const app = createApp({
       draft.amount = (cents / 100).toFixed(2);
       saveDraft(draft, { amount: draft.amount });
     }
+    function onDraftCompanyChange(draft) {
+      saveDraft(draft, { company_id: draft.company_id });
+      rememberCompany(draft.company_id);
+    }
 
     const readyDraftCount = computed(() => drafts.value.filter(d => ['pending', 'processing', 'ready', 'failed'].includes(d.status)).length);
     const activeCompanies = computed(() => companies.value.filter(c => c.is_active));
@@ -2920,6 +2924,7 @@ const app = createApp({
         draft.company_id = batchDraftCompany.value;
         await saveDraft(draft, { company_id: batchDraftCompany.value });
       }
+      rememberCompany(batchDraftCompany.value);
       notify(`已应用到 ${targets.length} 张草稿`);
     }
     async function applyDraftPeriod() {
@@ -3135,6 +3140,7 @@ const app = createApp({
       if (chosen.some(d => !d.amount_cents)) return notify('还有草稿金额为空，请先补全', 'error');
       const months = [...new Set(chosen.map(d => d.period || (d.occurred_on || '').slice(0, 7)).filter(Boolean))];
       if (months.length > 1) return notify(`所选草稿归属月不一致（${months.join('、')}），请分批一键提交`, 'error');
+      rememberCompany(chosen[0].company_id);
       const periodText = String(months[0] || '未设').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
       const html = `将把选中的 <b class="text-blue-600">${ids.length} 张</b> 草稿确认入账，按归属月 <b class="text-amber-600">${periodText}</b> 建一个批次并提交给公司。确定吗？`;
       if (!(await askConfirm('一键确认并提交', `将把选中的 ${ids.length} 张草稿确认入账，按归属月 ${months[0] || '未设'} 建一个批次并提交给公司。确定吗？`, html))) return;
@@ -4280,7 +4286,7 @@ const app = createApp({
       batches, batchFilters, batchYearOptions, visibleBatches, BATCH_STATUS_OPTIONS, BATCH_MONTH_OPTIONS, resetBatchFilters,
       payments, drafts, draftStatusFilter, DRAFT_STATUS_OPTIONS, exportRecords, auditLogs, users, agentTokens, showAgentCreate, createdAgentToken, agentScopeOptions, agentTokenForm,
       selectedReceivableIds, selectedDraftIds, draftReimbursementEdit, uploadCompanyId, batchDraftCompany, batchDraftPeriod, dragging, fileInput, cameraInput, uploadResult,
-      filters, exportFilters, toast, notify, closeToast, showProgress, isPending, money, fileSize, statusClass, batchStatusClass, draftStatusClass, draftStatusLabel, docTypeLabel, pickDraftAmount, canApplyPayment, applyDraftPayment, reimbursementReceivableOptions,
+      filters, exportFilters, toast, notify, closeToast, showProgress, isPending, money, fileSize, statusClass, batchStatusClass, draftStatusClass, draftStatusLabel, docTypeLabel, pickDraftAmount, onDraftCompanyChange, rememberCompany, canApplyPayment, applyDraftPayment, reimbursementReceivableOptions,
       readyDraftCount, allSelected, selectedAmount, selectedCompanyName, toggleSelectAll,
       draftTitleMismatch, appendForm, appendTargets, appendDrafts, appendTargetTitle, appendableDrafts, openAppendModal, doAppendDrafts, goMissingMaterials,
       modal, openModal, closeModal, confirmDialog, askConfirm, resolveConfirm,

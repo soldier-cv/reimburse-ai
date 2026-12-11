@@ -14,6 +14,8 @@ os.environ["EXPENSE_UPLOAD_DIR"] = os.path.join(_TEST_ROOT, "uploads")
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-for-reimburse-ai-pytest-isolation-32b"
 os.environ["CAPTURE_SYNC"] = "1"
 os.environ["ALLOW_REGISTRATION"] = "1"
+# 固定业务时钟：所有夹具围绕 2026-11 构造，避免用例随真实月份漂移（如 paid_this_month、工资补月）。
+os.environ["REIMBURSE_TEST_TODAY"] = "2026-11-30"
 
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
