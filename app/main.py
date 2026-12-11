@@ -79,6 +79,7 @@ from .schemas import (
     PaymentAllocation,
     PayrollPlanCreate,
     PayrollPlanUpdate,
+    ProfileUpdateRequest,
     ReceivableCreate,
     ReceivableUpdate,
     RegisterRequest,
@@ -178,6 +179,7 @@ from .services.ledger import (
     is_locked,
     receivable_period,
     remaining_cents,
+    remove_receivable_completely,
     reset_receivable_to_pending,
     resolve_item_period,
     settled_cents,
@@ -207,7 +209,7 @@ _ENABLE_DOCS = os.environ.get("ENABLE_API_DOCS", "").strip().lower() in ("1", "t
 limiter = Limiter(key_func=get_remote_address)
 app = FastAPI(
     title="个人应收与报销管理台",
-    version="3.5.4",
+    version="3.6.0",
     docs_url="/docs" if _ENABLE_DOCS else None,
     redoc_url="/redoc" if _ENABLE_DOCS else None,
     openapi_url="/openapi.json" if _ENABLE_DOCS else None,
@@ -596,6 +598,7 @@ def init_admin_user(request: Request, req: InitAdminRequest, response: Response,
     if not req.password or len(req.password) < 6 or len(req.password) > 128:
         raise HTTPException(status_code=400, detail="管理员密码长度必须在 6 到 128 位之间")
 
+    display_name = (req.display_name or "").strip()
     existing = db.query(User).filter(User.username == username).first()
     password_hash, salt = hash_password(req.password)
     if existing:
@@ -603,10 +606,13 @@ def init_admin_user(request: Request, req: InitAdminRequest, response: Response,
         existing.salt = salt
         existing.session_version = 0
         existing.role = "admin"
+        if display_name:
+            existing.display_name = display_name
         user = existing
     else:
         user = User(
             username=username,
+            display_name=display_name,
             password_hash=password_hash,
             salt=salt,
             session_version=0,
@@ -639,7 +645,14 @@ def register_user(request: Request, req: RegisterRequest, db: Session = Depends(
     if db.query(User).filter(User.username == username).first():
         raise HTTPException(status_code=400, detail="用户名已被使用，请更换")
     password_hash, salt = hash_password(req.password)
-    user = User(username=username, password_hash=password_hash, salt=salt, session_version=0, role="user")
+    user = User(
+        username=username,
+        display_name=(req.display_name or "").strip(),
+        password_hash=password_hash,
+        salt=salt,
+        session_version=0,
+        role="user",
+    )
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -692,13 +705,27 @@ def get_me(request: Request, user: User = Depends(get_current_user)):
     payload = {
         "id": user.id,
         "username": user.username,
+        "display_name": user.display_name or "",
         "role": user.role,
         "auth_method": getattr(request.state, "auth_method", "session"),
+        "version": app.version,
     }
     if payload["auth_method"] == "agent":
         payload["token_name"] = getattr(request.state, "agent_token_name", "")
         payload["scopes"] = list(getattr(request.state, "agent_scopes", []) or [])
     return payload
+
+
+@app.put("/api/auth/profile")
+def update_profile(req: ProfileUpdateRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """修改当前用户的显示名（昵称）。登录账号 username 不可改。"""
+    display_name = (req.display_name or "").strip()
+    if len(display_name) > 50:
+        raise HTTPException(status_code=400, detail="显示名不能超过 50 位")
+    user.display_name = display_name
+    db.commit()
+    record_audit(db, user.id, "修改显示名", "user", user.id, f"显示名改为 [{display_name or '空'}]")
+    return {"success": True, "display_name": display_name}
 
 
 @app.post("/api/auth/change-password")
@@ -728,6 +755,7 @@ def list_admin_users(current_user: User = Depends(get_current_user), db: Session
         {
             "id": user.id,
             "username": user.username,
+            "display_name": user.display_name or "",
             "role": user.role,
             "is_active": bool(getattr(user, "is_active", True)) and user.deleted_at is None,
             "deleted": user.deleted_at is not None,
@@ -756,7 +784,14 @@ def admin_create_user(req: AdminCreateUserRequest, current_user: User = Depends(
     if role == "admin" and not bool(req.confirm_admin):
         raise HTTPException(status_code=400, detail="创建管理员需要二次确认")
     password_hash, salt = hash_password(req.password)
-    new_user = User(username=username, password_hash=password_hash, salt=salt, session_version=0, role=role)
+    new_user = User(
+        username=username,
+        display_name=(req.display_name or "").strip(),
+        password_hash=password_hash,
+        salt=salt,
+        session_version=0,
+        role=role,
+    )
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
@@ -802,6 +837,23 @@ def admin_delete_user(user_id: int, current_user: User = Depends(get_current_use
     remove_user_uploads(target.id)
     record_audit(db, current_user.id, "删除用户", "user", user_id, f"软删除用户 [{username}]，账本数据保留，上传文件已清理")
     return {"success": True, "message": f"用户 [{username}] 已删除，账本数据保留"}
+
+
+@app.put("/api/admin/users/{user_id}/profile")
+def admin_update_user_profile(user_id: int, req: ProfileUpdateRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """管理员设置成员的显示名，不涉及账本内容。"""
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="权限不足")
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target or target.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="目标用户不存在")
+    display_name = (req.display_name or "").strip()
+    if len(display_name) > 50:
+        raise HTTPException(status_code=400, detail="显示名不能超过 50 位")
+    target.display_name = display_name
+    db.commit()
+    record_audit(db, current_user.id, "设置成员显示名", "user", target.id, f"将用户 [{target.username}] 显示名设为 [{display_name or '空'}]")
+    return {"success": True, "display_name": display_name}
 
 
 @app.post("/api/admin/users/{user_id}/disable")
@@ -1994,10 +2046,7 @@ def update_receivable(receivable_id: int, req: ReceivableUpdate, user: User = De
 def delete_receivable(receivable_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     receivable = _receivable_or_404(db, user, receivable_id)
     assert_can_delete(receivable)
-    receivable.deleted_at = datetime.now()
-    receivable.batch_id = None
-    for attachment in receivable.attachments:
-        attachment.deleted_at = datetime.now()
+    remove_receivable_completely(receivable, db)
     db.commit()
     record_audit(db, user.id, "删除应收", "receivable", receivable.id, f"删除应收 [{receivable.title}]")
     return {"success": True, "message": "应收已移入回收状态"}
@@ -2031,10 +2080,7 @@ def batch_delete_receivables(
         except HTTPException as exc:
             skipped.append({"id": item.id, "title": item.title, "reason": exc.detail})
             continue
-        item.deleted_at = datetime.now()
-        item.batch_id = None
-        for attachment in item.attachments:
-            attachment.deleted_at = datetime.now()
+        remove_receivable_completely(item, db)
         deleted.append(item.id)
     db.commit()
     record_audit(db, user.id, "批量删除应收", "receivable", None, f"删除 {len(deleted)} 笔应收")
@@ -2217,7 +2263,7 @@ def list_batches(
                 "kind_label": kind_label,
                 "period": batch.period or "",
                 "status": batch.status,
-                "status_label": {"draft": "草稿", "submitted": "已提交", "paid": "已结清", "cancelled": "已取消"}.get(batch.status, batch.status),
+                "status_label": {"draft": "草稿", "submitted": "已提交", "paid": "已结清", "cancelled": "已作废"}.get(batch.status, batch.status),
                 "submitted_on": batch.submitted_on or "",
                 "expected_on": batch.expected_on or "",
                 "paid_on": batch.paid_on or "",
@@ -2244,7 +2290,7 @@ def list_batches(
                     if batch.status != "paid"
                     and sum(item.received_cents or 0 for item in items) > 0
                     and any(remaining_cents(item) > 0 for item in items)
-                    else {"draft": "草稿", "submitted": "已提交", "paid": "已结清", "cancelled": "已取消"}.get(batch.status, batch.status)
+                    else {"draft": "草稿", "submitted": "已提交", "paid": "已结清", "cancelled": "已作废"}.get(batch.status, batch.status)
                 ),
             }
         )
@@ -2333,7 +2379,7 @@ def _batch_flags(batch: Batch, items: list[Receivable]) -> dict:
         "can_edit_items": batch.status == "draft" and not has_pay,
         "status_label": (
             "部分到账" if has_pay and remaining > 0 and batch.status != "paid"
-            else {"draft": "草稿", "submitted": "已提交", "paid": "已结清", "cancelled": "已取消"}.get(batch.status, batch.status)
+            else {"draft": "草稿", "submitted": "已提交", "paid": "已结清", "cancelled": "已作废"}.get(batch.status, batch.status)
         ),
     }
 
@@ -2412,29 +2458,41 @@ def submit_batch(batch_id: int, req: BatchSubmit, user: User = Depends(get_curre
 
 @app.post("/api/batches/{batch_id}/cancel")
 def cancel_batch(batch_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """作废批次：把批次内的应收连同票据一并移除，而不是退回待提交。
+
+    与「撤回提交」（unsubmit）正交：撤回保留票据、回到草稿继续编辑；
+    作废表示该批次整笔业务不再成立，票据从台账彻底移除。
+    """
     batch = _batch_or_404(db, user, batch_id)
     if batch.status == "cancelled":
-        return {"success": True, "message": "批次已经取消"}
+        return {"success": True, "message": "批次已经作废"}
     if batch.status == "paid":
-        raise HTTPException(status_code=400, detail="已结清的批次不能取消")
-    assert_batch_adjustable(batch, "取消")
+        raise HTTPException(status_code=400, detail="已结清的批次不能作废")
+    assert_batch_adjustable(batch, "作废")
     items = [item for item in batch.receivables if item.deleted_at is None]
     amount = sum(item.amount_cents or 0 for item in items)
     for item in items:
-        reset_receivable_to_pending(item, unbind=True)
+        remove_receivable_completely(item, db)
     batch.status = "cancelled"
     db.commit()
     record_audit(
         db,
         user.id,
-        "取消批次",
+        "作废批次",
         "batch",
         batch.id,
-        f"取消批次 [{batch.title}]，退回 {len(items)} 笔、合计 ¥{cents_to_text(amount)}",
+        f"作废批次 [{batch.title}]，移除 {len(items)} 笔、合计 ¥{cents_to_text(amount)}",
+        details=json.dumps(
+            {
+                "receivable_ids": [item.id for item in items],
+                "amount_cents": amount,
+            },
+            ensure_ascii=False,
+        ),
     )
     return {
         "success": True,
-        "message": "批次已取消，应收事项已退回待提交",
+        "message": "批次已作废，票据已移除",
         "count": len(items),
         "amount": cents_to_yuan(amount),
     }
@@ -3591,6 +3649,7 @@ def list_audit_logs(limit: int = 100, user: User = Depends(get_current_user), db
     return [
         {
             "id": log.id,
+            "operator_name": log.operator_name or "",
             "action": log.action,
             "entity_type": log.entity_type,
             "summary": log.summary,

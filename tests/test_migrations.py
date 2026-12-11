@@ -24,10 +24,18 @@ def _versions(db_path) -> list[str]:
         engine.dispose()
 
 
+def _current_head() -> str:
+    """当前 versions/ 目录下的 head 修订（无下游依赖的那个）。"""
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(_config(os.devnull))
+    return script.get_heads()[0]
+
+
 def test_upgrade_head_records_current_version(tmp_path):
     db = tmp_path / "fresh.db"
     command.upgrade(_config(db), "head")
-    assert _versions(db) == ["0001_baseline"]
+    assert _versions(db) == [_current_head()]
 
 
 def test_upgrade_twice_keeps_single_version(tmp_path):
@@ -35,7 +43,7 @@ def test_upgrade_twice_keeps_single_version(tmp_path):
     cfg = _config(db)
     command.upgrade(cfg, "head")
     command.upgrade(cfg, "head")
-    assert _versions(db) == ["0001_baseline"]
+    assert _versions(db) == [_current_head()]
 
 
 def test_all_revision_files_are_applied(tmp_path):

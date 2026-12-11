@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from ..models import Batch, Receivable
+from ..models import Batch, CaptureDraft, Receivable
 from .money import normalize_period, period_from_date, today_str
 
 COLLECTABLE_STATUSES = ("pending", "rejected")
@@ -128,7 +130,7 @@ def batch_has_payments(batch: Batch) -> bool:
 
 def assert_batch_adjustable(batch: Batch, action: str = "调整") -> None:
     if batch.status == "cancelled":
-        raise HTTPException(status_code=400, detail="已取消的批次不能再" + action)
+        raise HTTPException(status_code=400, detail="已作废的批次不能再" + action)
     if batch.status == "paid" or batch_has_payments(batch):
         raise HTTPException(status_code=400, detail="已到账或部分到账的批次不能再拆分或撤回，以免破坏已核销记录")
 
@@ -143,3 +145,25 @@ def reset_receivable_to_pending(item: Receivable, unbind: bool = False) -> None:
     item.expected_on = ""
     if unbind:
         item.batch_id = None
+
+
+def remove_receivable_completely(item: Receivable, db: Session) -> None:
+    """作废批次时彻底移除应收：软删应收及其附件，并把关联的已确认草稿置为 discarded。
+
+    与「撤回提交」只回退状态不同，作废意味着这张票不再属于任何账目。
+    必须同步清理 capture_drafts 的 confirmed 记录，否则重新上传同一张票时
+    find_duplicates 会命中陈旧的 receivable_id，误报「已经入账」。
+    """
+    if item.deleted_at is not None:
+        return
+    now = datetime.now()
+    item.deleted_at = now
+    item.batch_id = None
+    for attachment in item.attachments:
+        attachment.deleted_at = now
+    for draft in db.query(CaptureDraft).filter(
+        CaptureDraft.user_id == item.user_id,
+        CaptureDraft.receivable_id == item.id,
+    ).all():
+        draft.status = "discarded"
+        draft.receivable_id = None

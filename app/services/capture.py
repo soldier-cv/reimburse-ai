@@ -690,6 +690,27 @@ def rebuild_draft_from_file(db: Session, draft: CaptureDraft) -> None:
     db.commit()
 
 
+def _receivable_is_live(db: Session, user_id: int, receivable_id: int | None) -> bool:
+    """应收是否仍然存在且未被软删。
+
+    已确认草稿（status=confirmed）的 receivable_id 是入账时的快照；如果那笔应收
+    后来被作废或删除，这个 id 就成了悬空引用。重复检测必须先核实它仍有效，
+    否则会误报「已经入账到应收 #N」。
+    """
+    if not receivable_id:
+        return False
+    return (
+        db.query(Receivable.id)
+        .filter(
+            Receivable.id == receivable_id,
+            Receivable.user_id == user_id,
+            Receivable.deleted_at.is_(None),
+        )
+        .first()
+        is not None
+    )
+
+
 def find_duplicates(db: Session, user_id: int, sha256: str, invoice_no: str, invoice_code: str, exclude_draft_id: int | None = None) -> list[dict]:
     """查找相同文件或相同发票号的已有记录，只提示不自动删除。"""
     warnings = []
@@ -710,8 +731,10 @@ def find_duplicates(db: Session, user_id: int, sha256: str, invoice_no: str, inv
         )
         if invoice_code:
             query = query.filter(Attachment.invoice_code == invoice_code)
-        existing = query.first()
-        if existing:
+        for existing in query.all():
+            # 历史库可能存在「应收已删但附件未软删」的不一致行；关联应收不再有效时不报重复
+            if not _receivable_is_live(db, user_id, existing.receivable_id):
+                continue
             add(
                 {
                     "type": "invoice_no",
@@ -721,6 +744,7 @@ def find_duplicates(db: Session, user_id: int, sha256: str, invoice_no: str, inv
                     "invoice_no": invoice_no,
                 }
             )
+            break
         draft_query = db.query(CaptureDraft).filter(
             CaptureDraft.user_id == user_id,
             CaptureDraft.invoice_no == invoice_no,
@@ -730,9 +754,10 @@ def find_duplicates(db: Session, user_id: int, sha256: str, invoice_no: str, inv
             draft_query = draft_query.filter(CaptureDraft.invoice_code == invoice_code)
         if exclude_draft_id:
             draft_query = draft_query.filter(CaptureDraft.id != exclude_draft_id)
-        other_draft = draft_query.first()
-        if other_draft:
+        for other_draft in draft_query.all():
             if other_draft.status == "confirmed" and other_draft.receivable_id:
+                if not _receivable_is_live(db, user_id, other_draft.receivable_id):
+                    continue  # 应收已作废/删除，悬空的 receivable_id 不应再报重复
                 add(
                     {
                         "type": "invoice_no",
@@ -752,12 +777,13 @@ def find_duplicates(db: Session, user_id: int, sha256: str, invoice_no: str, inv
                     }
                 )
     if sha256:
-        existing_attachment = (
+        for existing_attachment in (
             db.query(Attachment)
             .filter(Attachment.user_id == user_id, Attachment.sha256 == sha256, Attachment.deleted_at.is_(None))
-            .first()
-        )
-        if existing_attachment:
+            .all()
+        ):
+            if not _receivable_is_live(db, user_id, existing_attachment.receivable_id):
+                continue  # 关联应收已作废/删除，忽略这条不一致的历史附件
             add(
                 {
                     "type": "file_hash",
@@ -766,15 +792,18 @@ def find_duplicates(db: Session, user_id: int, sha256: str, invoice_no: str, inv
                     "sha256": sha256,
                 }
             )
+            break
         draft_query = db.query(CaptureDraft).filter(
             CaptureDraft.user_id == user_id,
             CaptureDraft.sha256 == sha256,
+            CaptureDraft.status != "discarded",
         )
         if exclude_draft_id:
             draft_query = draft_query.filter(CaptureDraft.id != exclude_draft_id)
-        other_draft = draft_query.order_by(CaptureDraft.id.desc()).first()
-        if other_draft:
+        for other_draft in draft_query.all():
             if other_draft.status == "confirmed" and other_draft.receivable_id:
+                if not _receivable_is_live(db, user_id, other_draft.receivable_id):
+                    continue  # 应收已作废/删除，悬空的 receivable_id 不应再报重复
                 add(
                     {
                         "type": "file_hash",
@@ -784,7 +813,7 @@ def find_duplicates(db: Session, user_id: int, sha256: str, invoice_no: str, inv
                         "sha256": sha256,
                     }
                 )
-            elif other_draft.status != "discarded":
+            else:
                 add(
                     {
                         "type": "file_hash",

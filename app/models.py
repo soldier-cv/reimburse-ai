@@ -22,6 +22,7 @@ class User(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     username = Column(String(50), unique=True, nullable=False, index=True)
+    display_name = Column(String(50), default="")
     password_hash = Column(String(255), nullable=False)
     salt = Column(String(64), nullable=False, default="")
     session_version = Column(Integer, nullable=False, default=0, server_default="0")
@@ -308,6 +309,7 @@ class AuditLog(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    operator_name = Column(String(50), default="")
     action = Column(String(50), nullable=False)
     entity_type = Column(String(50), nullable=False)
     entity_id = Column(Integer, nullable=True)

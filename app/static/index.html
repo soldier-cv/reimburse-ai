@@ -151,10 +151,10 @@
       </nav>
       <div class="p-3 border-t border-slate-100">
         <div class="flex items-center gap-2.5 px-2 py-2">
-          <div class="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-xs font-bold text-slate-600">{{ (user.username || 'U').slice(0,1).toUpperCase() }}</div>
+          <div class="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-xs font-bold text-slate-600">{{ (user.display_name || user.username || 'U').slice(0,1).toUpperCase() }}</div>
           <div class="min-w-0 flex-1">
-            <div class="text-xs font-semibold text-slate-800 truncate">{{ user.username }}</div>
-            <div class="text-[10px] text-slate-400">{{ user.role === 'admin' ? '管理员' : '成员' }}</div>
+            <button @click="openMyDisplayName" class="block w-full text-left text-xs font-semibold text-slate-800 truncate hover:text-blue-600" title="修改显示名">{{ user.display_name || user.username }}</button>
+            <div class="text-[10px] text-slate-400">{{ user.role === 'admin' ? '管理员' : '成员' }} · v{{ user.version || '-' }}</div>
           </div>
           <button @click="logout" class="text-slate-400 hover:text-rose-600 p-1.5" title="退出登录"><app-icon name="logout" class="text-xs"></app-icon></button>
         </div>
@@ -626,8 +626,8 @@
                 <button @click="openBatchDetail(b.id)" class="text-xs text-slate-600 hover:text-slate-900 font-medium">查看明细</button>
                 <div class="flex flex-wrap justify-end gap-1.5">
                   <button v-if="b.status==='draft'" @click="submitBatch(b)" class="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[10px] font-semibold">提交</button>
-                  <button v-if="b.can_unsubmit" @click="openUnsubmitBatch(b)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[10px] font-medium">撤回提交</button>
-                  <button v-if="b.can_cancel" @click="cancelBatch(b)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[10px] font-medium text-slate-500">取消</button>
+                  <button v-if="b.can_unsubmit" @click="openUnsubmitBatch(b)" class="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[10px] font-semibold">撤回提交</button>
+                  <button v-if="b.can_cancel" @click="cancelBatch(b)" class="px-2.5 py-1.5 rounded-lg border border-rose-200 text-[10px] font-medium text-rose-600 hover:bg-rose-50">作废</button>
                   <button v-if="b.status==='submitted' || b.status==='partial'" @click="openPayBatch(b)" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-semibold">记录到账</button>
                   <button @click="exportBatchPack(b)" :disabled="isPending('export-'+b.id)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[10px] font-medium disabled:opacity-50">财务包</button>
                 </div>
@@ -888,15 +888,17 @@
             </div>
             <p class="text-[11px] text-slate-400 mb-4">每个成员就是一份独立账本。管理员可以管理账号，但不能查看其他成员的票据、台账或到账记录。默认只创建普通成员；创建管理员需要二次确认。停用后无法登录，数据保留；删除为软删除，并清理该成员的上传文件。</p>
             <table class="w-full text-sm">
-              <thead class="bg-slate-50 text-[11px] text-slate-500"><tr><th class="text-left px-3 py-2 font-medium">用户名</th><th class="text-left px-3 py-2 font-medium">角色</th><th class="text-left px-3 py-2 font-medium">状态</th><th class="text-center px-3 py-2 font-medium">应收数</th><th class="text-left px-3 py-2 font-medium">最近登录</th><th class="text-right px-3 py-2 font-medium">操作</th></tr></thead>
+              <thead class="bg-slate-50 text-[11px] text-slate-500"><tr><th class="text-left px-3 py-2 font-medium">用户名</th><th class="text-left px-3 py-2 font-medium">显示名</th><th class="text-left px-3 py-2 font-medium">角色</th><th class="text-left px-3 py-2 font-medium">状态</th><th class="text-center px-3 py-2 font-medium">应收数</th><th class="text-left px-3 py-2 font-medium">最近登录</th><th class="text-right px-3 py-2 font-medium">操作</th></tr></thead>
               <tbody class="divide-y divide-slate-100">
                 <tr v-for="u in users" :key="u.id" :class="u.deleted ? 'opacity-50' : ''">
                   <td class="px-3 py-3 font-medium">{{ u.username }}</td>
+                  <td class="px-3 py-3 text-xs">{{ u.display_name || '-' }}</td>
                   <td class="px-3 py-3 text-xs"><span class="px-2 py-0.5 rounded-full bg-slate-100">{{ u.role==='admin'?'管理员':'成员' }}</span></td>
                   <td class="px-3 py-3 text-xs">{{ u.status || (u.is_active ? '正常' : '已停用') }}</td>
                   <td class="px-3 py-3 text-center text-xs">{{ u.receivable_count }}</td>
                   <td class="px-3 py-3 text-xs text-slate-400">{{ u.last_login }}</td>
                   <td class="px-3 py-3 text-right whitespace-nowrap">
+                    <button v-if="!u.deleted" @click="openDisplayName(u)" class="text-xs text-slate-500 hover:text-slate-900 px-1.5">改显示名</button>
                     <button v-if="!u.deleted" @click="openResetPassword(u)" class="text-xs text-slate-500 hover:text-slate-900 px-1.5">重置密码</button>
                     <button v-if="!u.deleted && u.is_active && u.id!==user.id" @click="disableUser(u)" class="text-xs text-slate-500 hover:text-slate-900 px-1.5">停用</button>
                     <button v-if="!u.deleted && !u.is_active" @click="enableUser(u)" class="text-xs text-emerald-600 hover:text-emerald-800 px-1.5">启用</button>
@@ -912,6 +914,7 @@
             <div class="space-y-2 max-h-[520px] overflow-y-auto">
               <div v-for="log in auditLogs" :key="log.id" class="flex items-start gap-3 py-2 border-b border-slate-50 last:border-0">
                 <span class="text-[10px] text-slate-400 w-32 flex-none">{{ log.created_at }}</span>
+                <span class="text-[10px] text-slate-500 w-20 flex-none truncate" :title="log.operator_name">{{ log.operator_name || '-' }}</span>
                 <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 flex-none">{{ log.action }}</span>
                 <span class="text-xs text-slate-600">{{ log.summary }}</span>
               </div>
@@ -1175,8 +1178,8 @@
       <div class="px-5 py-3 border-t border-slate-100 flex flex-wrap justify-end gap-2">
         <button @click="exportBatchPack(batchDetail)" :disabled="isPending('export-'+batchDetail?.id)" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs disabled:opacity-50" title="封面+明细+合并票据+原件，交财务">财务包（交财务）</button>
         <button @click="exportBatchAttachments(batchDetail)" :disabled="isPending('export-'+batchDetail?.id)" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs disabled:opacity-50" title="仅原始附件，用于归档或交给 Agent">原始凭证（归档）</button>
-        <button v-if="batchDetail?.can_cancel" @click="cancelBatch(batchDetail)" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs">取消批次</button>
-        <button v-if="batchDetail?.can_unsubmit" @click="openUnsubmitBatch(batchDetail)" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs">撤回提交</button>
+        <button v-if="batchDetail?.can_cancel" @click="cancelBatch(batchDetail)" class="px-3.5 py-2 rounded-lg border border-rose-200 text-xs text-rose-600 hover:bg-rose-50">作废批次</button>
+        <button v-if="batchDetail?.can_unsubmit" @click="openUnsubmitBatch(batchDetail)" class="px-3.5 py-2 rounded-lg border border-slate-900 text-xs text-slate-900 font-semibold">撤回提交</button>
         <button v-if="batchDetail?.status==='draft'" @click="submitBatch(batchDetail)" class="px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold">提交批次</button>
         <button v-if="batchDetail?.status==='submitted' || batchDetail?.status==='partial'" @click="openPayBatch(batchDetail)" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold">记录到账</button>
       </div>
@@ -1319,11 +1322,25 @@
       <p class="text-[11px] text-slate-400 mb-4">默认创建普通成员，每个成员拥有独立账本。管理员不能查看该账本。</p>
       <div class="space-y-3">
         <div><label class="block text-[11px] text-slate-500 mb-1">用户名</label><input v-model="userForm.username" class="custom-input w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"></div>
+        <div><label class="block text-[11px] text-slate-500 mb-1">显示名（可选）</label><input v-model="userForm.display_name" class="custom-input w-full px-3 py-2 rounded-lg border border-slate-200 text-xs" placeholder="用于界面展示的昵称，如真实姓名"></div>
         <div><label class="block text-[11px] text-slate-500 mb-1">初始密码</label><input v-model="userForm.password" type="password" class="custom-input w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"></div>
         <div><label class="block text-[11px] text-slate-500 mb-1">角色</label><select-field v-model="userForm.role" :options="ROLE_OPTIONS"></select-field></div>
         <div v-if="userForm.role==='admin'" class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">创建管理员将在保存时再次确认。管理员可以管理账号，但不能查看其他成员的账本。</div>
       </div>
       <div class="flex justify-end gap-2 mt-5"><button @click="closeModal" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs">取消</button><button @click="saveUser" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold">创建</button></div>
+    </div>
+  </div>
+
+  <!-- 设置显示名（管理员为成员设置 / 用户自己修改走同一弹窗） -->
+  <div v-if="modal.name==='displayName'" class="fixed inset-0 z-[70] bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4" @click.self="closeModal">
+    <div class="bg-white rounded-2xl w-full max-w-sm border border-slate-200 shadow-xl p-5">
+      <div class="text-sm font-bold mb-1">设置显示名</div>
+      <div class="text-[11px] text-slate-400 mb-4">显示在界面和审计记录中的昵称，与登录账号无关。</div>
+      <div class="space-y-3">
+        <div><label class="block text-[11px] text-slate-500 mb-1">用户</label><div class="text-xs text-slate-800">{{ displayNameTarget?.display_name || displayNameTarget?.username || user.username }}</div></div>
+        <div><label class="block text-[11px] text-slate-500 mb-1">显示名</label><input v-model="displayNameForm.display_name" class="custom-input w-full px-3 py-2 rounded-lg border border-slate-200 text-xs" placeholder="留空则按登录账号显示"></div>
+      </div>
+      <div class="flex justify-end gap-2 mt-5"><button @click="closeModal" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs">取消</button><button @click="saveDisplayName" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold">保存</button></div>
     </div>
   </div>
 
@@ -1428,7 +1445,7 @@
   <div v-if="modal.name==='unsubmitBatch'" class="fixed inset-0 z-[76] bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl w-full max-w-sm border border-slate-200 shadow-xl p-5">
       <div class="text-sm font-bold">撤回提交</div>
-      <div class="text-xs text-slate-500 mt-2 leading-relaxed">批次「{{ unsubmitForm.title }}」将回到草稿，{{ unsubmitForm.count }} 笔、合计 ¥{{ money(unsubmitForm.amount) }} 的应收回到待提交。必须填写原因并记入审计。已到账或部分到账的批次不能撤回。</div>
+      <div class="text-xs text-slate-500 mt-2 leading-relaxed">批次「{{ unsubmitForm.title }}」将回到草稿，{{ unsubmitForm.count }} 笔、合计 ¥{{ money(unsubmitForm.amount) }} 的票据会保留在草稿里，可改好后再提交。需要填写原因并记入审计。若这些票不想要了，请用「作废」而不是撤回（作废会移除票据）。</div>
       <textarea v-model="unsubmitForm.reason" rows="3" class="custom-input w-full mt-3 px-3 py-2 rounded-lg border border-slate-200 text-xs" placeholder="撤回原因（必填）"></textarea>
       <div class="flex justify-end gap-2 mt-5">
         <button @click="closeModal" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs">取消</button>
@@ -2488,7 +2505,7 @@ const app = createApp({
       return { pending: 'bg-slate-100 text-slate-600', submitted: 'bg-blue-50 text-blue-700', partial: 'bg-amber-50 text-amber-700', paid: 'bg-emerald-50 text-emerald-700', rejected: 'bg-rose-50 text-rose-700', abandoned: 'bg-slate-100 text-slate-400' }[status] || 'bg-slate-100 text-slate-500';
     }
     function batchStatusClass(status) {
-      return { draft: 'bg-slate-100 text-slate-600', submitted: 'bg-blue-50 text-blue-700', partial: 'bg-amber-50 text-amber-700', paid: 'bg-emerald-50 text-emerald-700', cancelled: 'bg-slate-100 text-slate-400' }[status] || 'bg-slate-100';
+      return { draft: 'bg-slate-100 text-slate-600', submitted: 'bg-blue-50 text-blue-700', partial: 'bg-amber-50 text-amber-700', paid: 'bg-emerald-50 text-emerald-700', cancelled: 'bg-rose-50 text-rose-600' }[status] || 'bg-slate-100';
     }
     function draftStatusClass(status) {
       return { pending: 'bg-slate-100 text-slate-500', processing: 'bg-amber-50 text-amber-700', ready: 'bg-blue-50 text-blue-700', failed: 'bg-rose-50 text-rose-700', confirmed: 'bg-emerald-50 text-emerald-700' }[status] || 'bg-slate-100';
@@ -2530,7 +2547,7 @@ const app = createApp({
     ];
     const BATCH_STATUS_OPTIONS = [
       { value: '', label: '全部状态' }, { value: 'draft', label: '草稿' }, { value: 'submitted', label: '已提交' },
-      { value: 'paid', label: '已结清' }, { value: 'cancelled', label: '已取消' },
+      { value: 'paid', label: '已结清' }, { value: 'cancelled', label: '已作废' },
     ];
     const BATCH_MONTH_OPTIONS = [
       { value: '', label: '全部月份' },
@@ -3566,10 +3583,10 @@ const app = createApp({
     }
     async function cancelBatch(batch) {
       const count = batch.count || (batch.items || []).length;
-      if (!(await askConfirm('取消批次', `将取消「${batch.title}」，影响 ${count} 笔、合计 ¥${money(batch.amount)}，应收退回待提交。确定吗？`))) return;
+      if (!(await askConfirm('作废批次', `将作废「${batch.title}」，移除其中 ${count} 笔、合计 ¥${money(batch.amount)} 的票据。票据会从台账中移除且不可恢复；如果只是想改票，请改用「撤回提交」。确定作废吗？`))) return;
       try {
         const result = await api(`/api/batches/${batch.id}/cancel`, { method: 'POST' });
-        notify(result.message || `已取消，退回 ${result.count || count} 笔`);
+        notify(result.message || `已作废，移除 ${result.count || count} 笔`);
         closeModal();
         await loadBatches(); await loadReceivables(); await loadDashboard();
       } catch (error) { notify(errMsg(error), 'error'); }
@@ -3954,10 +3971,10 @@ const app = createApp({
       notify('已恢复默认提示词，保存后生效');
     }
 
-    const userForm = reactive({ username: '', password: '', role: 'user' });
-    function openUserModal() { Object.assign(userForm, { username: '', password: '', role: 'user' }); openModal('user'); }
+    const userForm = reactive({ username: '', password: '', display_name: '', role: 'user' });
+    function openUserModal() { Object.assign(userForm, { username: '', password: '', display_name: '', role: 'user' }); openModal('user'); }
     async function saveUser() {
-      const body = { username: userForm.username, password: userForm.password, role: userForm.role || 'user' };
+      const body = { username: userForm.username, password: userForm.password, display_name: userForm.display_name || '', role: userForm.role || 'user' };
       if (body.role === 'admin') {
         if (!(await askConfirm('创建管理员', '管理员可以管理成员账号，但不能查看其他成员的账本。确定创建管理员？'))) return;
         body.confirm_admin = true;
@@ -3965,6 +3982,23 @@ const app = createApp({
       try {
         await api('/api/admin/users', { method: 'POST', body });
         notify('成员已创建'); closeModal(); await loadUsers();
+      } catch (error) { notify(errMsg(error), 'error'); }
+    }
+    const displayNameTarget = ref(null);
+    const displayNameForm = reactive({ display_name: '' });
+    function openDisplayName(target) {
+      displayNameTarget.value = target || null;
+      displayNameForm.display_name = (target && target.display_name) || '';
+      openModal('displayName');
+    }
+    function openMyDisplayName() { openDisplayName(null); }
+    async function saveDisplayName() {
+      try {
+        const isSelf = !displayNameTarget.value || displayNameTarget.value.id === user.value?.id;
+        const url = isSelf ? '/api/auth/profile' : `/api/admin/users/${displayNameTarget.value.id}/profile`;
+        await api(url, { method: 'PUT', body: { display_name: displayNameForm.display_name || '' } });
+        notify('显示名已更新'); closeModal();
+        user.value = await api('/api/auth/me'); await loadUsers();
       } catch (error) { notify(errMsg(error), 'error'); }
     }
     const resetTarget = ref(null);
@@ -4264,7 +4298,7 @@ const app = createApp({
       companyForm, openCompanyModal, saveCompany, deleteCompany,
       categoryForm, openCategoryModal, saveCategory,
       aiForm, aiPanelResult, modelOptions, saveAI, fetchModels, testAI, restoreDefaultPrompt,
-      userForm, openUserModal, saveUser, resetTarget, resetPasswordValue, openResetPassword, doResetPassword, deleteUser, disableUser, enableUser,
+      userForm, openUserModal, saveUser, displayNameTarget, displayNameForm, openDisplayName, openMyDisplayName, saveDisplayName, resetTarget, resetPasswordValue, openResetPassword, doResetPassword, deleteUser, disableUser, enableUser,
       payrollPlans, payrollForm, openPayrollModal, savePayrollPlan, stopPayrollPlan, syncPayrollPlans, loadPayrollPlans,
       guideHtml, guideError, loadGuide,
       preview, closePreview, previewPage, previewZoom, previewWheel, previewDown, previewMove, previewUp, previewStageClick, downloadPreviewOriginal,

@@ -11,6 +11,7 @@ class LoginRequest(BaseModel):
 class RegisterRequest(BaseModel):
     username: str
     password: str
+    display_name: Optional[str] = None
 
 
 class PasswordChangeRequest(BaseModel):
@@ -18,14 +19,20 @@ class PasswordChangeRequest(BaseModel):
     new_password: str
 
 
+class ProfileUpdateRequest(BaseModel):
+    display_name: Optional[str] = None
+
+
 class InitAdminRequest(BaseModel):
     username: str
     password: str
+    display_name: Optional[str] = None
 
 
 class AdminCreateUserRequest(BaseModel):
     username: str
     password: str
+    display_name: Optional[str] = None
     role: Optional[str] = "user"
     confirm_admin: bool = False
 
