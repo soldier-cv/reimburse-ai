@@ -18,12 +18,12 @@ steps:
     volumes:
       - /opt/code/reimburse-ai:/opt/code/reimburse-ai
     commands:
-      # 确保持久化目录存在（保留已有 data 与 uploads 数据）
-      - mkdir -p /opt/code/reimburse-ai/data /opt/code/reimburse-ai/uploads
-      # 把构建所需代码同步到宿主构建目录；**不拷 docker-compose.yml**
-      # （compose 属部署产物，真源在 /opt/deploy/reimburse-ai，拷回来会重造违规）
-      - cp -rf app scripts Dockerfile requirements.txt run.py /opt/code/reimburse-ai/
-      # tag 事件用 CI_COMMIT_TAG；manual 用页面参数 deploy_tag（大小写都认，Deploy variables 填 deploy_tag=vX.Y.Z）
+      # 【2026-12-11 修复】不再 cp 拼凑宿主构建目录：旧写法只同步 app/scripts/Dockerfile 等，
+      # 漏掉 alembic/versions，导致镜像贴 v3.6.0 tag 却只有 0001 迁移，启动崩 no such column。
+      # 现在 build-and-push 直接在 Woodpecker clone 工作区（tag 完整代码）构建。
+      # 宿主目录仅用于跨步骤共享版本号 .release_tag。
+      - mkdir -p /opt/code/reimburse-ai
+      # tag 事件用 CI_COMMIT_TAG；manual 用 deploy_tag（大小写都认）
       - >-
         if [ -n "$${CI_COMMIT_TAG}" ]; then echo "$${CI_COMMIT_TAG}"; elif [ -n "$${deploy_tag:-}" ]; then echo "$${deploy_tag}"; elif [ -n "$${DEPLOY_TAG:-}" ]; then echo "$${DEPLOY_TAG}"; else echo latest; fi | tr -d ' ' > /tmp/release_tag
       - echo "RELEASE_TAG=$$(cat /tmp/release_tag)"
@@ -37,8 +37,8 @@ steps:
       - /var/run/docker.sock:/var/run/docker.sock
       - /opt/code/reimburse-ai:/opt/code/reimburse-ai
     commands:
-      - cd /opt/code/reimburse-ai
-      - RELEASE_TAG=$$(cat .release_tag)
+      # 在 clone 工作区（默认 cwd）构建：代码 = tag 指向的完整快照，含 alembic 全部修订。
+      - RELEASE_TAG=$$(cat /opt/code/reimburse-ai/.release_tag)
       # registry 凭据只来自 from_secret，不落宿主 ~/.docker
       - echo "$$REGISTRY_PASS" | docker login 100.64.0.88:5000 -u $$REGISTRY_USER --password-stdin
       # 镜像铁律：固定版本 tag 与 latest 同 digest 推送，latest 仅作别名
