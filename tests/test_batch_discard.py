@@ -215,3 +215,23 @@ def test_inconsistent_active_attachment_of_deleted_receivable_is_ignored(client,
         invoice_no="SENTINEL9999", invoice_code="044001800111",
     )
     assert warnings == [], f"已删应收的活跃附件不应报重复，实际：{warnings}"
+
+
+def test_cancelled_batch_export_returns_clear_message(client, auth, test_db):
+    """作废批次保留为只读历史，导出接口应明确提示已作废而非空泛报错。"""
+    firm = company(client, auth, name="作废导出公司")
+    r = create_receivable(client, auth, firm["id"], title="作废后不导出")
+    b = make_batch(client, auth, firm["id"], [r["id"]])
+    submit(client, auth, b)
+    cancelled = client.post(f"/api/batches/{b}/cancel", headers=auth)
+    assert cancelled.status_code == 200, cancelled.text
+
+    detail = client.get(f"/api/batches/{b}", headers=auth)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["status"] == "cancelled"
+    assert detail.json()["count"] == 0
+    assert detail.json()["can_cancel"] is False
+
+    export = client.post("/api/export/finance-pack", json={"batch_id": b}, headers=auth)
+    assert export.status_code == 400, export.text
+    assert "作废" in export.json()["detail"], export.text
