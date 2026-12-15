@@ -233,7 +233,7 @@ def test_cannot_unsubmit_or_split_after_payment(client, auth):
     assert paid.status_code == 200, paid.text
     unsubmit = client.post(f"/api/batches/{batch_id}/unsubmit", json={"reason": "想改"}, headers=auth)
     assert unsubmit.status_code == 400
-    cancel = client.post(f"/api/batches/{batch_id}/cancel", headers=auth)
+    cancel = client.post(f"/api/batches/{batch_id}/cancel", json={"reason": "测试作废"}, headers=auth)
     assert cancel.status_code == 400
     items = client.post(
         f"/api/batches/{batch_id}/items",
@@ -271,7 +271,7 @@ def test_draft_batch_add_and_remove_items(client, auth):
     assert leftover_detail["batch_id"] in (None, 0)
     assert leftover_detail["status"] == "pending"
 
-    cancel = client.post(f"/api/batches/{batch_id}/cancel", headers=auth)
+    cancel = client.post(f"/api/batches/{batch_id}/cancel", json={"reason": "测试作废"}, headers=auth)
     assert cancel.status_code == 200
     assert cancel.json()["count"] == 2
 

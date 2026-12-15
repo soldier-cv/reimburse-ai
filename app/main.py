@@ -55,6 +55,7 @@ from .schemas import (
     AgentTokenUpdate,
     AIModelFetchRequest,
     AISettingRequest,
+    BatchCancelRequest,
     BatchCreate,
     BatchItemsRequest,
     BatchPaymentRequest,
@@ -2457,12 +2458,17 @@ def submit_batch(batch_id: int, req: BatchSubmit, user: User = Depends(get_curre
 
 
 @app.post("/api/batches/{batch_id}/cancel")
-def cancel_batch(batch_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def cancel_batch(batch_id: int, req: BatchCancelRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """作废批次：把批次内的应收连同票据一并移除，而不是退回待提交。
 
     与「撤回提交」（unsubmit）正交：撤回保留票据、回到草稿继续编辑；
     作废表示该批次整笔业务不再成立，票据从台账彻底移除。
+    作废必须填写备注：审计 details 留存取消时的逐笔元数据存根，供日后查阅作废原因。
+    存根不含附件、不可恢复、不参与任何台账统计与导出。
     """
+    reason = (req.reason or "").strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="作废必须填写备注")
     batch = _batch_or_404(db, user, batch_id)
     if batch.status == "cancelled":
         return {"success": True, "message": "批次已经作废"}
@@ -2471,6 +2477,22 @@ def cancel_batch(batch_id: int, user: User = Depends(get_current_user), db: Sess
     assert_batch_adjustable(batch, "作废")
     items = [item for item in batch.receivables if item.deleted_at is None]
     amount = sum(item.amount_cents or 0 for item in items)
+    snapshot_items = []
+    for item in items:
+        invoices = [a for a in item.attachments if a.deleted_at is None and a.kind == "invoice"]
+        invoice = invoices[0] if invoices else None
+        snapshot_items.append(
+            {
+                "id": item.id,
+                "title": item.title or "",
+                "amount_cents": item.amount_cents or 0,
+                "invoice_code": (invoice.invoice_code if invoice else "") or "",
+                "invoice_no": (invoice.invoice_no if invoice else "") or "",
+                "period": item.period or "",
+                "occurred_on": item.occurred_on or "",
+                "company_name": item.company.name if item.company else "",
+            }
+        )
     for item in items:
         remove_receivable_completely(item, db)
     batch.status = "cancelled"
@@ -2481,11 +2503,14 @@ def cancel_batch(batch_id: int, user: User = Depends(get_current_user), db: Sess
         "作废批次",
         "batch",
         batch.id,
-        f"作废批次 [{batch.title}]，移除 {len(items)} 笔、合计 ¥{cents_to_text(amount)}",
+        f"作废批次 [{batch.title}]，移除 {len(items)} 笔、合计 ¥{cents_to_text(amount)}，备注：{reason}",
         details=json.dumps(
             {
-                "receivable_ids": [item.id for item in items],
+                "reason": reason,
+                "count": len(items),
                 "amount_cents": amount,
+                "batch_title": batch.title or "",
+                "items": snapshot_items,
             },
             ensure_ascii=False,
         ),
@@ -2495,6 +2520,69 @@ def cancel_batch(batch_id: int, user: User = Depends(get_current_user), db: Sess
         "message": "批次已作废，票据已移除",
         "count": len(items),
         "amount": cents_to_yuan(amount),
+    }
+
+
+@app.get("/api/batches/{batch_id}/snapshot")
+def get_batch_snapshot(batch_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """作废存根：只读返回作废时留存的逐笔元数据，不含附件、不可恢复、不可导出。"""
+    batch = _batch_or_404(db, user, batch_id)
+    if batch.status != "cancelled":
+        raise HTTPException(status_code=400, detail="只有已作废的批次才有快照")
+    log = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.user_id == user.id,
+            AuditLog.entity_type == "batch",
+            AuditLog.entity_id == batch.id,
+            AuditLog.action == "作废批次",
+        )
+        .order_by(AuditLog.id.desc())
+        .first()
+    )
+    empty = {
+        "available": False,
+        "reason": "",
+        "created_at": "",
+        "operator_name": "",
+        "count": 0,
+        "amount": 0,
+        "batch_title": batch.title or "",
+        "items": [],
+    }
+    if not log or not log.details:
+        return empty
+    try:
+        details = json.loads(log.details)
+    except (TypeError, ValueError):
+        return empty
+    if not isinstance(details, dict) or not details.get("reason"):
+        return empty
+    items = []
+    for entry in details.get("items") or []:
+        if not isinstance(entry, dict):
+            continue
+        items.append(
+            {
+                "id": entry.get("id"),
+                "title": entry.get("title") or "",
+                "amount": cents_to_yuan(entry.get("amount_cents") or 0),
+                "invoice_code": entry.get("invoice_code") or "",
+                "invoice_no": entry.get("invoice_no") or "",
+                "period": entry.get("period") or "",
+                "occurred_on": entry.get("occurred_on") or "",
+                "company_name": entry.get("company_name") or "",
+            }
+        )
+    return {
+        "available": True,
+        "reason": details.get("reason") or "",
+        "created_at": log.created_at.strftime("%Y-%m-%d %H:%M:%S") if log.created_at else "",
+        "operator_name": log.operator_name or "",
+        "count": details.get("count") or 0,
+        "amount": cents_to_yuan(details.get("amount_cents") or 0),
+        "batch_title": details.get("batch_title") or batch.title or "",
+        "items": items,
     }
 
 

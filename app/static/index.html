@@ -628,12 +628,12 @@
                   <div class="flex flex-wrap justify-end gap-1.5">
                     <button v-if="b.status==='draft'" @click="submitBatch(b)" class="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[10px] font-semibold">提交</button>
                     <button v-if="b.can_unsubmit" @click="openUnsubmitBatch(b)" class="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[10px] font-semibold">撤回提交</button>
-                    <button v-if="b.can_cancel" @click="cancelBatch(b)" class="px-2.5 py-1.5 rounded-lg border border-rose-200 text-[10px] font-medium text-rose-600 hover:bg-rose-50">作废</button>
+                    <button v-if="b.can_cancel" @click="openCancelBatch(b)" class="px-2.5 py-1.5 rounded-lg border border-rose-200 text-[10px] font-medium text-rose-600 hover:bg-rose-50">作废</button>
                     <button v-if="b.status==='submitted' || b.status==='partial'" @click="openPayBatch(b)" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-semibold">记录到账</button>
                     <button @click="exportBatchPack(b)" :disabled="isPending('export-'+b.id)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[10px] font-medium disabled:opacity-50">财务包</button>
                   </div>
                 </template>
-                <span v-else class="text-[11px] text-slate-400">批次已作废，票据已移除</span>
+                <button v-else @click="openSnapshot(b)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[10px] font-medium text-slate-500 hover:bg-slate-50">快照</button>
               </div>
             </div>
           </div>
@@ -1154,7 +1154,7 @@
       <div class="p-5 overflow-y-auto">
         <div class="flex items-center justify-between mb-3"><div class="text-xs text-slate-500">{{ batchDetail?.items.length }} 笔 · 提交 {{ batchDetail?.submitted_on || '-' }} · 预计 {{ batchDetail?.expected_on || '-' }}</div><div class="text-lg font-bold num">¥{{ money(batchDetail?.amount) }}</div></div>
         <div v-if="batchDetail?.has_payments && !batchDetail?.can_edit_items" class="mb-3 text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">已有到账记录，不能拆分、撤回提交或取消。</div>
-        <div v-if="batchDetail?.status==='cancelled'" class="mb-3 text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">批次已作废，票据已移除，无可查看或导出的应收明细。</div>
+        <div v-if="batchDetail?.status==='cancelled'" class="mb-3 flex items-center justify-between text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2"><span>批次已作废，票据已移除，无可查看或导出的应收明细。</span><button @click="openSnapshot(batchDetail)" class="shrink-0 ml-3 px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-white">快照</button></div>
         <table v-if="batchDetail?.status!=='cancelled'" class="w-full text-xs">
           <thead class="bg-slate-50 text-slate-500"><tr><th class="text-left px-2 py-2">日期</th><th class="text-left px-2 py-2">归属月</th><th class="text-left px-2 py-2">事项</th><th class="text-right px-2 py-2">金额</th><th class="text-center px-2 py-2">状态</th><th v-if="batchDetail?.can_edit_items" class="text-right px-2 py-2">操作</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
@@ -1183,7 +1183,7 @@
         <template v-if="batchDetail?.status!=='cancelled'">
           <button @click="exportBatchPack(batchDetail)" :disabled="isPending('export-'+batchDetail?.id)" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs disabled:opacity-50" title="封面+明细+合并票据+原件，交财务">财务包（交财务）</button>
           <button @click="exportBatchAttachments(batchDetail)" :disabled="isPending('export-'+batchDetail?.id)" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs disabled:opacity-50" title="仅原始附件，用于归档或交给 Agent">原始凭证（归档）</button>
-          <button v-if="batchDetail?.can_cancel" @click="cancelBatch(batchDetail)" class="px-3.5 py-2 rounded-lg border border-rose-200 text-xs text-rose-600 hover:bg-rose-50">作废批次</button>
+          <button v-if="batchDetail?.can_cancel" @click="openCancelBatch(batchDetail)" class="px-3.5 py-2 rounded-lg border border-rose-200 text-xs text-rose-600 hover:bg-rose-50">作废批次</button>
           <button v-if="batchDetail?.can_unsubmit" @click="openUnsubmitBatch(batchDetail)" class="px-3.5 py-2 rounded-lg border border-slate-900 text-xs text-slate-900 font-semibold">撤回提交</button>
           <button v-if="batchDetail?.status==='draft'" @click="submitBatch(batchDetail)" class="px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold">提交批次</button>
           <button v-if="batchDetail?.status==='submitted' || batchDetail?.status==='partial'" @click="openPayBatch(batchDetail)" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold">记录到账</button>
@@ -1457,6 +1457,47 @@
       <div class="flex justify-end gap-2 mt-5">
         <button @click="closeModal" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs">取消</button>
         <button @click="doUnsubmitBatch" :disabled="!unsubmitForm.reason.trim() || isPending('unsubmit')" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-40"><span v-if="isPending('unsubmit')" class="btn-spin"></span>确认撤回</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 作废批次（备注必填） -->
+  <div v-if="modal.name==='cancelBatch'" class="fixed inset-0 z-[76] bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-sm border border-slate-200 shadow-xl p-5">
+      <div class="text-sm font-bold">作废批次</div>
+      <div class="text-xs text-slate-500 mt-2 leading-relaxed">批次「{{ cancelForm.title }}」将作废，{{ cancelForm.count }} 笔、合计 ¥{{ money(cancelForm.amount) }} 的票据会从台账移除且不可恢复。请写清作废原因，日后可在「快照」中查看。</div>
+      <textarea v-model="cancelForm.reason" rows="3" class="custom-input w-full mt-3 px-3 py-2 rounded-lg border border-slate-200 text-xs" placeholder="作废备注（必填）"></textarea>
+      <div class="flex justify-end gap-2 mt-5">
+        <button @click="closeModal" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs">取消</button>
+        <button @click="doCancelBatch" :disabled="!cancelForm.reason.trim() || isPending('cancel-' + cancelForm.id)" class="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold disabled:opacity-40"><span v-if="isPending('cancel-' + cancelForm.id)" class="btn-spin"></span>确认作废</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 作废快照（只读存根，不含附件，不可导出） -->
+  <div v-if="modal.name==='snapshot'" class="fixed inset-0 z-[76] bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-lg border border-slate-200 shadow-xl">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between"><div class="text-sm font-bold">作废快照</div><button @click="closeModal" class="text-slate-400"><app-icon name="close"></app-icon></button></div>
+      <div class="p-5 overflow-y-auto">
+        <template v-if="snapshot?.available">
+          <div class="text-xs text-slate-500">{{ snapshot.batch_title }} · {{ snapshot.count }} 笔 · 作废于 {{ snapshot.created_at }} · 操作人 {{ snapshot.operator_name }}</div>
+          <div class="mt-3 text-sm font-semibold num">¥{{ money(snapshot.amount) }}</div>
+          <div class="mt-3 text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 whitespace-pre-line"><span class="font-medium text-slate-700">作废备注：</span>{{ snapshot.reason }}</div>
+          <table class="w-full text-xs mt-4">
+            <thead class="bg-slate-50 text-slate-500"><tr><th class="text-left px-2 py-2">发生日</th><th class="text-left px-2 py-2">归属月</th><th class="text-left px-2 py-2">事项</th><th class="text-left px-2 py-2">发票号</th><th class="text-right px-2 py-2">金额</th></tr></thead>
+            <tbody class="divide-y divide-slate-100">
+              <tr v-for="item in snapshot.items" :key="item.id">
+                <td class="px-2 py-2 text-slate-500">{{ item.occurred_on || '-' }}</td>
+                <td class="px-2 py-2 text-slate-500">{{ item.period || '-' }}</td>
+                <td class="px-2 py-2">{{ item.title }}<div v-if="item.company_name" class="text-[10px] text-slate-400">{{ item.company_name }}</div></td>
+                <td class="px-2 py-2 text-slate-500">{{ item.invoice_no || '-' }}</td>
+                <td class="px-2 py-2 text-right font-semibold num">¥{{ money(item.amount) }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="text-[11px] text-slate-400 mt-3">此存根仅记录作废时的票据信息，不含附件、不可恢复、不可导出。</div>
+        </template>
+        <div v-else class="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-3">该批次作废于旧版本，无备注与明细。</div>
       </div>
     </div>
   </div>
@@ -3525,6 +3566,8 @@ const app = createApp({
     }
     const payBatchForm = reactive({ id: null, title: '', count: 0, amount: 0, paid_on: '', note: '批次到账', mode: 'all', items: [], selected: [], allocations: {} });
     const unsubmitForm = reactive({ id: null, title: '', count: 0, amount: 0, reason: '' });
+    const cancelForm = reactive({ id: null, title: '', count: 0, amount: 0, reason: '' });
+    const snapshot = ref(null);
     const payBatchAllocated = computed(() => payBatchForm.selected.reduce((sum, id) => sum + (Number(payBatchForm.allocations[id]) || 0), 0));
     async function openPayBatch(batch) {
       payBatchForm.id = batch.id;
@@ -3594,14 +3637,30 @@ const app = createApp({
         } catch (error) { notify(errMsg(error), 'error'); }
       });
     }
-    async function cancelBatch(batch) {
-      const count = batch.count || (batch.items || []).length;
-      if (!(await askConfirm('作废批次', `将作废「${batch.title}」，移除其中 ${count} 笔、合计 ¥${money(batch.amount)} 的票据。票据会从台账中移除且不可恢复；如果只是想改票，请改用「撤回提交」。确定作废吗？`))) return;
+    function openCancelBatch(batch) {
+      cancelForm.id = batch.id;
+      cancelForm.title = batch.title;
+      cancelForm.count = batch.count || (batch.items || []).length;
+      cancelForm.amount = batch.amount;
+      cancelForm.reason = '';
+      openModal('cancelBatch');
+    }
+    async function doCancelBatch() {
+      const reason = (cancelForm.reason || '').trim();
+      if (!reason) return notify('请填写作废备注', 'error');
+      return withPending('cancel-' + cancelForm.id, async () => {
+        try {
+          const result = await api(`/api/batches/${cancelForm.id}/cancel`, { method: 'POST', body: { reason } });
+          notify(result.message || `已作废，移除 ${result.count || cancelForm.count} 笔`);
+          closeModal();
+          await loadBatches(); await loadReceivables(); await loadDashboard();
+        } catch (error) { notify(errMsg(error), 'error'); }
+      });
+    }
+    async function openSnapshot(batch) {
       try {
-        const result = await api(`/api/batches/${batch.id}/cancel`, { method: 'POST' });
-        notify(result.message || `已作废，移除 ${result.count || count} 笔`);
-        closeModal();
-        await loadBatches(); await loadReceivables(); await loadDashboard();
+        snapshot.value = await api(`/api/batches/${batch.id}/snapshot`);
+        openModal('snapshot');
       } catch (error) { notify(errMsg(error), 'error'); }
     }
     async function exportBatchPack(batch) {
@@ -4304,7 +4363,7 @@ const app = createApp({
       receivableForm, openReceivableModal, onReceivableOccurred, saveReceivable, deleteReceivable, batchDeleteReceivables, abandonReceivable, duplicateReceivable, detail, openReceivableDetail,
       uploadAttachments, deleteAttachment, openAttachment, openAttachmentPreview,
       batchForm, BATCH_STEPS, batchStepDone, openBatchModal, batchWizardItems, batchWizardIncomplete, removeBatchWizardItem, batchWizardNext, batchWizardBack, submitBatchWizard, finishBatchWizard, batchDetail, batchAddCandidates, openBatchDetail, addBatchItem, removeBatchItem, submitBatch, doSubmitBatch,
-      batchSubmitTarget, batchSubmitForm, openPayBatch, doPayBatch, payBatchForm, payBatchAllocated, onPayBatchItemToggle, openUnsubmitBatch, doUnsubmitBatch, unsubmitForm, cancelBatch, exportBatchPack, exportBatchAttachments,
+      batchSubmitTarget, batchSubmitForm, openPayBatch, doPayBatch, payBatchForm, payBatchAllocated, onPayBatchItemToggle, openUnsubmitBatch, doUnsubmitBatch, unsubmitForm, cancelForm, openCancelBatch, doCancelBatch, snapshot, openSnapshot, exportBatchPack, exportBatchAttachments,
       paymentForm, paymentCandidates, paymentAllocatedTotal, allocationMatches, canSavePayment, paymentWaiveCents, paymentWaiveTotal, onPaymentCandidateToggle, onPaymentAmountChange, autoAllocate, openPaymentModal, loadPaymentCandidates, toggleAllPaymentCandidates, savePayment, deletePayment,
       exportExcel, exportPdfByFilter, exportSelectedPdf, exportSelectedPack, exportSelectedAttachments, exportAttachmentsByFilter, downloadExportRecord,
       companyBarWidth, agingBarWidth, categoryBarWidth, trendHeight,

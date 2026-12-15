@@ -144,6 +144,10 @@ class BatchUnsubmitRequest(BaseModel):
     reason: str
 
 
+class BatchCancelRequest(BaseModel):
+    reason: str
+
+
 class BatchSubmit(BaseModel):
     submitted_on: Optional[str] = ""
     expected_on: Optional[str] = ""

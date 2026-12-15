@@ -1,10 +1,11 @@
 """作废批次与撤回提交的语义分化，以及删除/作废后重新上传不再误报重复。"""
 
 import io
+import json
 
 from PIL import Image
 
-from app.models import AuditLog, CaptureDraft, Receivable
+from app.models import Attachment, AuditLog, Batch, CaptureDraft, Receivable, User
 
 
 def company(client, auth, name="作废测试公司"):
@@ -55,7 +56,7 @@ def test_cancel_removes_receivables_but_unsubmit_keeps_them(client, auth, test_d
     r1 = create_receivable(client, auth, firm["id"], title="要作废的票")
     b1 = make_batch(client, auth, firm["id"], [r1["id"]])
     submit(client, auth, b1)
-    result = client.post(f"/api/batches/{b1}/cancel", headers=auth)
+    result = client.post(f"/api/batches/{b1}/cancel", json={"reason": "重复报销"}, headers=auth)
     assert result.status_code == 200, result.text
     assert "移除" in result.json()["message"]
     item1 = test_db.query(Receivable).filter(Receivable.id == r1["id"]).one()
@@ -155,7 +156,7 @@ def test_batch_cancel_clears_confirmed_drafts(client, auth, test_db):
 
     b = make_batch(client, auth, firm["id"], [receivable_id])
     submit(client, auth, b)
-    cancelled = client.post(f"/api/batches/{b}/cancel", headers=auth)
+    cancelled = client.post(f"/api/batches/{b}/cancel", json={"reason": "测试作废"}, headers=auth)
     assert cancelled.status_code == 200, cancelled.text
 
     test_db.expire_all()
@@ -223,7 +224,7 @@ def test_cancelled_batch_export_returns_clear_message(client, auth, test_db):
     r = create_receivable(client, auth, firm["id"], title="作废后不导出")
     b = make_batch(client, auth, firm["id"], [r["id"]])
     submit(client, auth, b)
-    cancelled = client.post(f"/api/batches/{b}/cancel", headers=auth)
+    cancelled = client.post(f"/api/batches/{b}/cancel", json={"reason": "测试作废"}, headers=auth)
     assert cancelled.status_code == 200, cancelled.text
 
     detail = client.get(f"/api/batches/{b}", headers=auth)
@@ -235,3 +236,106 @@ def test_cancelled_batch_export_returns_clear_message(client, auth, test_db):
     export = client.post("/api/export/finance-pack", json={"batch_id": b}, headers=auth)
     assert export.status_code == 400, export.text
     assert "作废" in export.json()["detail"], export.text
+
+
+def test_cancel_requires_reason(client, auth, test_db):
+    """作废备注必填，空备注不应改变批次状态。"""
+    firm = company(client, auth, name="作废备注公司")
+    r = create_receivable(client, auth, firm["id"], title="需要备注")
+    b = make_batch(client, auth, firm["id"], [r["id"]])
+    submit(client, auth, b)
+
+    blank = client.post(f"/api/batches/{b}/cancel", json={"reason": "   "}, headers=auth)
+    assert blank.status_code == 400, blank.text
+    assert "备注" in blank.json()["detail"]
+    missing = client.post(f"/api/batches/{b}/cancel", headers=auth)
+    assert missing.status_code in (400, 422), missing.text
+    detail = client.get(f"/api/batches/{b}", headers=auth).json()
+    assert detail["status"] == "submitted"
+    assert detail["count"] == 1
+
+
+def test_cancel_snapshot_keeps_metadata_without_attachments(client, auth, test_db):
+    """作废快照是可追溯的元数据存根：有备注、有逐笔明细，但不含附件且不可导出。"""
+    firm = company(client, auth, name="快照存根公司")
+    r = create_receivable(client, auth, firm["id"], title="高铁票", amount=234.5)
+    user = test_db.query(User).filter(User.username == "tester").one()
+    test_db.add(
+        Attachment(
+            user_id=user.id,
+            receivable_id=r["id"],
+            kind="invoice",
+            filename="invoice.png",
+            stored_path="invoice.png",
+            invoice_code="011002600111",
+            invoice_no="09999999",
+        )
+    )
+    test_db.commit()
+    b = make_batch(client, auth, firm["id"], [r["id"]])
+    submit(client, auth, b)
+
+    cancelled = client.post(f"/api/batches/{b}/cancel", json={"reason": "公司不认这张票"}, headers=auth)
+    assert cancelled.status_code == 200, cancelled.text
+
+    snap = client.get(f"/api/batches/{b}/snapshot", headers=auth)
+    assert snap.status_code == 200, snap.text
+    data = snap.json()
+    assert data["available"] is True
+    assert data["reason"] == "公司不认这张票"
+    assert data["count"] == 1
+    assert data["amount"] == 234.5
+    assert data["operator_name"], "存根应快照操作人"
+    item = data["items"][0]
+    assert item["title"] == "高铁票"
+    assert item["invoice_code"] == "011002600111"
+    assert item["invoice_no"] == "09999999"
+    assert item["period"] == "2026-11"
+    assert item["occurred_on"] == "2026-11-03"
+    assert item["company_name"] == "快照存根公司"
+    assert "attachments" not in data
+    assert "stored_path" not in data
+
+    audit = test_db.query(AuditLog).filter(AuditLog.action == "作废批次", AuditLog.entity_id == b).one()
+    assert "公司不认这张票" in audit.summary
+    assert json.loads(audit.details)["reason"] == "公司不认这张票"
+
+    export = client.post("/api/export/finance-pack", json={"batch_id": b}, headers=auth)
+    assert export.status_code == 400, export.text
+
+
+def test_snapshot_only_for_cancelled_batches(client, auth, test_db):
+    firm = company(client, auth, name="快照限制公司")
+    r = create_receivable(client, auth, firm["id"], title="草稿票")
+    b = make_batch(client, auth, firm["id"], [r["id"]])
+    snap = client.get(f"/api/batches/{b}/snapshot", headers=auth)
+    assert snap.status_code == 400
+    assert "作废" in snap.json()["detail"]
+
+
+def test_snapshot_legacy_void_has_no_reason(client, auth, test_db):
+    """旧版本作废没有备注与明细，快照应明确提示不可考，而不是编造内容。"""
+    firm = company(client, auth, name="旧版作废公司")
+    r = create_receivable(client, auth, firm["id"], title="旧版票")
+    b = make_batch(client, auth, firm["id"], [r["id"]])
+    submit(client, auth, b)
+    batch = test_db.query(Batch).filter(Batch.id == b).one()
+    batch.status = "cancelled"
+    user = test_db.query(User).filter(User.username == "tester").one()
+    test_db.add(
+        AuditLog(
+            user_id=user.id,
+            operator_name="tester",
+            action="作废批次",
+            entity_type="batch",
+            entity_id=b,
+            summary="旧版作废",
+            details=json.dumps({"receivable_ids": [r["id"]], "amount_cents": 12800}),
+        )
+    )
+    test_db.commit()
+
+    snap = client.get(f"/api/batches/{b}/snapshot", headers=auth)
+    assert snap.status_code == 200, snap.text
+    assert snap.json()["available"] is False
+
