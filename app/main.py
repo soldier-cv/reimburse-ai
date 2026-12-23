@@ -210,7 +210,7 @@ _ENABLE_DOCS = os.environ.get("ENABLE_API_DOCS", "").strip().lower() in ("1", "t
 limiter = Limiter(key_func=get_remote_address)
 app = FastAPI(
     title="个人应收与报销管理台",
-    version="3.6.4",
+    version="3.6.5",
     docs_url="/docs" if _ENABLE_DOCS else None,
     redoc_url="/redoc" if _ENABLE_DOCS else None,
     openapi_url="/openapi.json" if _ENABLE_DOCS else None,
@@ -2243,12 +2243,12 @@ def list_batches(
     for batch in batches:
         items = [item for item in batch.receivables if item.deleted_at is None]
         unpaid = [item for item in items if remaining_cents(item) > 0]
-        overdue = [
+        overdue_items = [
             item
             for item in unpaid
             if item.status in ("submitted", "partial") and item.expected_on and item.expected_on < today_str()
         ]
-        if overdue and not overdue:
+        if overdue and not overdue_items:
             continue
         kinds = {item.kind for item in items if item.kind}
         kind_first = next((kind for kind in ("reimbursement", "payroll", "other") if kind in kinds), "")
@@ -2264,7 +2264,6 @@ def list_batches(
                 "kind_label": kind_label,
                 "period": batch.period or "",
                 "status": batch.status,
-                "status_label": {"draft": "草稿", "submitted": "已提交", "paid": "已结清", "cancelled": "已作废"}.get(batch.status, batch.status),
                 "submitted_on": batch.submitted_on or "",
                 "expected_on": batch.expected_on or "",
                 "paid_on": batch.paid_on or "",
@@ -2275,7 +2274,7 @@ def list_batches(
                 "received": cents_to_yuan(sum(item.received_cents or 0 for item in items)),
                 "waived": cents_to_yuan(sum(item.waived_cents or 0 for item in items)),
                 "remaining": cents_to_yuan(sum(remaining_cents(item) for item in items)),
-                "overdue_count": len(overdue),
+                "overdue_count": len(overdue_items),
                 "note": batch.note or "",
                 "has_payments": sum(item.received_cents or 0 for item in items) > 0,
                 "partial": (
@@ -2463,7 +2462,7 @@ def cancel_batch(batch_id: int, req: BatchCancelRequest, user: User = Depends(ge
 
     与「撤回提交」（unsubmit）正交：撤回保留票据、回到草稿继续编辑；
     作废表示该批次整笔业务不再成立，票据从台账彻底移除。
-    作废必须填写备注：审计 details 留存取消时的逐笔元数据存根，供日后查阅作废原因。
+    作废必须填写备注：审计 details 留存作废时的逐笔元数据存根，供日后查阅作废原因。
     存根不含附件、不可恢复、不参与任何台账统计与导出。
     """
     reason = (req.reason or "").strip()

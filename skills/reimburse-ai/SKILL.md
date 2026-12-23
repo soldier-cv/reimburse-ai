@@ -1,7 +1,7 @@
 ---
 name: reimburse-ai
 description: Use when 采集报销票据、维护个人对公应收台账、提交批次、核销到账或导出财务包。
-version: 1.11.0
+version: 1.12.0
 author: soldier-cv
 license: MIT
 metadata:
@@ -32,7 +32,7 @@ metadata:
 | 项 | 值 |
 |---|---|
 | 当前版本 | 见 frontmatter 的 `version` |
-| 对齐应用 | `3.5.3` 及以上 |
+| 对齐应用 | `3.6.5` 及以上 |
 | 更新源 | `http://100.64.0.88:8088/.well-known/skills/index.json` |
 | 安装根 | `http://100.64.0.88:8088/.well-known/skills/reimburse-ai/` |
 
@@ -48,6 +48,8 @@ print(s['version'], s['updated_at'])"
 # 升级（单文件）
 curl -fsSL http://100.64.0.88:8088/.well-known/skills/reimburse-ai/SKILL.md -o <你的技能目录>/reimburse-ai/SKILL.md
 ```
+
+**1.12.0 对齐应用 3.6.5**：作废批次必填备注（`reason`），审计详情留存逐笔元数据存根；新增 `GET /api/batches/{batch_id}/snapshot` 只读快照（不含附件、不可恢复、不可导出，旧版作废记录返回 `available: false`）；同步 3.6.0 起「作废批次彻底移除票据、撤回提交保留票据回草稿」的语义分化，以及 3.6.3 起已作废批次导出返回明确提示；移除财务包请求体中已废弃的 `include_originals` 表述。
 
 **1.11.0 对齐应用 3.5.2**：导出整改：Excel 与合并 PDF 落盘并写导出记录、按类型返回 MIME；合并 PDF 支持 `company_id` / `period_from` / `period_to` 筛选；导出统一排除打款记录（`payment_proof`）；删除 `FinancePackRequest.include_originals`。附言拆单支持费用项同义词（油费↔汽油等），一条月度汇总明细可分摊到同月多笔发票应收。
 
@@ -132,8 +134,9 @@ Authorization: Bearer ragt_...
 ```bash
 H="Authorization: Bearer $RAGT_TOKEN"
 curl -sS "$BASE/api/auth/me" -H "$H"
-# → {"id":..., "username":"...", "role":"user"|"admin",
-#    "auth_method":"agent", "token_name":"...", "scopes":["capture","ledger","export"]}
+# → {"id":..., "username":"...", "display_name":"...", "role":"user"|"admin",
+#    "auth_method":"agent", "version":"3.6.5", "token_name":"...",
+#    "scopes":["capture","ledger","export"]}
 ```
 
 `auth_method` 为 `agent` 时才会带 `token_name` 和 `scopes`。会话 JWT 登录时 `auth_method` 为 `session`，没有这两个字段。
@@ -153,7 +156,7 @@ Agent 的 POST / PUT / PATCH / DELETE 按令牌 ID 限流：每分钟 60 次，�
 | 范围 | 覆盖路径 | 能做什么 |
 |---|---|---|
 | `capture` | `/api/capture` 及其子路径 | 上传采集、列/改/删草稿、重试识别、看原件/缩略图/预览、确认入账、工资到账截图核销、银行转账附言拆单核销 |
-| `ledger` | `/api/companies`、`/api/categories`、`/api/receivables`、`/api/batches`、`/api/payments`、`/api/dashboard`、`/api/attachments`、`/api/payroll-plans`、`/api/audit-logs`；以及 `GET /api/files/sign?kind=attachment`（或未传 / 非 `export` 的 `kind`） | 公司与类别、应收台账、附件与预览、批次（含撤回与草稿增删）、到账、看板、薪资计划、本用户审计日志、为附件签发下载链接 |
+| `ledger` | `/api/companies`、`/api/categories`、`/api/receivables`、`/api/batches`、`/api/payments`、`/api/dashboard`、`/api/attachments`、`/api/payroll-plans`、`/api/audit-logs`；以及 `GET /api/files/sign?kind=attachment`（或未传 / 非 `export` 的 `kind`） | 公司与类别、应收台账、附件与预览、批次（含撤回、作废、只读快照与草稿增删）、到账、看板、薪资计划、本用户审计日志、为附件签发下载链接 |
 | `export` | `/api/export` 及其子路径；以及 `GET /api/files/sign?kind=export` | Excel、合并 PDF、财务包、按应收/批次/月份打包原件、导出记录与下载、为导出文件签发下载链接 |
 
 不要求业务范围、已鉴权即可访问：
@@ -232,11 +235,12 @@ JSON 接口使用 `Content-Type: application/json`。上传接口使用 `multipa
 | GET | `/api/batches` | 列批次；可加 `status_value` / `company_id` / `period_from` / `period_to` / `overdue=true` / `q` 筛选，返回体含 `kind_label` |
 | POST | `/api/batches` | 按公司归集应收；传 `submit: true` 时同一次请求内完成提交。所选应收归属月必须一致 |
 | GET | `/api/batches/{batch_id}` | 批次详情（含 `can_unsubmit`、`can_cancel`、`can_edit_items`、`has_payments`） |
+| GET | `/api/batches/{batch_id}/snapshot` | 作废存根：仅已作废批次可读，返回只读备注与逐笔元数据（`available` / `reason` / `created_at` / `operator_name` / `items` 等）；不含附件、不可恢复、不可导出，旧版作废记录返回 `available: false` |
 | PUT | `/api/batches/{batch_id}` | 改标题、期间、预计到账日、备注（归属月仅草稿可改） |
 | POST | `/api/batches/{batch_id}/submit` | 提交批次 |
-| POST | `/api/batches/{batch_id}/unsubmit` | 撤回提交（仅未到账；body 必须有 `reason`），批次回到草稿，应收回到待提交 |
+| POST | `/api/batches/{batch_id}/unsubmit` | 撤回提交（仅未到账；body 必须有 `reason`），批次回到草稿，票据原样保留、应收回到待提交 |
 | POST | `/api/batches/{batch_id}/items` | 草稿批次增删应收：`{add_ids, remove_ids}` |
-| POST | `/api/batches/{batch_id}/cancel` | 取消批次（未到账），应收退回待提交并解绑 |
+| POST | `/api/batches/{batch_id}/cancel` | 作废批次（未到账；body 必填 `reason`），把批次内应收连同附件从台账彻底移除且不可恢复，审计详情留存逐笔元数据存根供快照查阅；旧版作废记录无备注与明细 |
 | POST | `/api/batches/{batch_id}/payment` | 默认按待收余额整批结清报销项；传 `amount` + `allocations` 可只核销部分应收（合计须等于到账金额）。工资项跳过并在 `skipped_payroll` 返回。`paid_on` 可选，空则默认当天（上海时区） |
 | GET | `/api/payments` | 列到账 |
 | POST | `/api/payments` | 记录到账并分摊；分摊项可传 `waive: true`，把本次未收到的差额记为核销差额（工资代扣） |
@@ -271,10 +275,10 @@ JSON 接口使用 `Content-Type: application/json`。上传接口使用 `multipa
 财务包与附件包的请求体：
 
 ```json
-{"receivable_ids": [1, 2, 3], "batch_id": null, "include_originals": true}
+{"receivable_ids": [1, 2, 3], "batch_id": null}
 ```
 
-`batch_id` 与 `receivable_ids` 二选一即可；给了 `batch_id` 时导出该批全部未删除应收。请求模型里有 `include_originals`（默认 `true`），但当前实现**不会读取该字段**，财务包始终包含封面 PDF、明细 Excel、合并票据 PDF、票据原件与截图凭证。
+`batch_id` 与 `receivable_ids` 二选一即可；给了 `batch_id` 时导出该批全部未删除应收。财务包始终包含封面 PDF、明细 Excel、合并票据 PDF、票据原件与截图凭证。已作废批次没有可导出的应收事项，导出返回 400「批次已作废，没有可导出的应收事项」。
 
 ---
 
@@ -459,7 +463,9 @@ curl -sS -X POST "$BASE/api/batches/7/submit" -H "$H" -H 'Content-Type: applicat
 # → {"success":true,"message":"批次已提交","expected_on":"2026-11-15"}
 ```
 
-未传 `expected_on` 时，按公司规则推算预计到账日：`payday` 在 1–31 则取提交日当天或之后最近一个打款日（跨月时进入下月，月份天数不足则取月末）；否则为提交日加上 `payment_days`。批次内应收同步改为 `submitted`，并写入相同的提交日与预计到账日。已结清或已取消的批次不能再提交。有到账记录的批次不能取消、不能撤回、不能拆。批次到账可传 `paid_on`，空则默认为当天（上海时区）。
+未传 `expected_on` 时，按公司规则推算预计到账日：`payday` 在 1–31 则取提交日当天或之后最近一个打款日（跨月时进入下月，月份天数不足则取月末）；否则为提交日加上 `payment_days`。批次内应收同步改为 `submitted`，并写入相同的提交日与预计到账日。已结清或已作废的批次不能再提交。有到账记录的批次不能作废、不能撤回、不能拆。
+
+要撤销已提交但未到账的批次，用 `POST /api/batches/{batch_id}/unsubmit`（必填 `reason`）：票据原样保留、回到草稿继续改；若这批票根本不要了，用 `POST /api/batches/{batch_id}/cancel`（必填 `reason`）：彻底移除批次内应收与附件、不可恢复，审计留存逐笔元数据存根，可用 `GET /api/batches/{batch_id}/snapshot` 只读查阅作废备注与明细（不含附件、不可导出）。已作废批次仅作为只读审计历史保留。批次到账可传 `paid_on`，空则默认为当天（上海时区）。
 
 ### 6.7 记录到账（含部分到账）
 
@@ -585,6 +591,7 @@ Agent 必须遵守，不要靠猜测绕过：
 - **逾期不单独存状态**：已提交或部分到账，且今天晚于预计到账日，即为逾期；`days_overdue` 按此实时计算。
 - 待收 = 应收金额 - 已收金额 - 核销差额（工资代扣等确认不再追收的部分）；草稿、被驳回、已放弃不计入。
 - 一笔应收只属于一个批次；只有待提交或被驳回的可以归集，且同一批次归属月必须一致。
+- **撤回提交与作废不可混用**：撤回保留票据回草稿，作废彻底移除票据且不可恢复，两者都必须填写 `reason`；作废存根只留元数据、不含附件、不可导出，已作废批次保留为只读审计历史。
 - 薪资计划按月生成**已提交**工资应收（不需要归集批次），须先 `POST /api/payroll-plans/sync` 再依赖当月工资记录；不要为同一公司同一归属月重复创建工资应收。改月薪时 `apply_amount_to_pending` 只同步未发薪、未归集且无核销差额的记录。
 - **分摊合计必须等于到账金额**；单笔分摊不得超过该应收待收余额；不能重复分摊同一笔；只能核销同一家公司的未关闭应收。
 - 附言拆单只能核销 `submitted` / `partial` 的报销应收，按归属月 + 费用项/类别匹配；匹配不到或超待收时整笔阻止，待提交应收不能作拆单目标。
@@ -598,7 +605,7 @@ Agent 必须遵守，不要靠猜测绕过：
 | 状态码 | 常见原因 |
 |---|---|
 | 200 / 201 | 成功。本服务多数写接口成功时返回 200 |
-| 400 | 参数或业务校验失败：缺公司、金额为空或格式不对、分摊合计不一致、批次状态不允许、文件类型/数量/大小不合规、已入账草稿不可改等。`detail` 可能是字符串，也可能是带 `message`、`warnings`、`draft_ids`、`expected` / `actual`、`proposal` 的对象 |
+| 400 | 参数或业务校验失败：缺公司、金额为空或格式不对、分摊合计不一致、作废或撤回未填备注、批次状态不允许（含已作废批次导出）、文件类型/数量/大小不合规、已入账草稿不可改等。`detail` 可能是字符串，也可能是带 `message`、`warnings`、`draft_ids`、`expected` / `actual`、`proposal` 的对象 |
 | 401 | 未带令牌、令牌无效、已吊销、已停用或已过期。文案一般为「认证令牌已失效或无效，请重新登录」或「请先登录系统」 |
 | 403 | 缺少所需范围；或命中禁止路径（账号 / 令牌 / AI 密钥）。签名下载过期也是 403 |
 | 404 | 资源不存在，或不属于当前用户 |
@@ -617,6 +624,7 @@ Agent 必须遵守，不要靠猜测绕过：
 | 用户级 Agent 令牌，仅访问本人账本 | 支持 |
 | 采集图片 / PDF / ZIP，后台识别后确认入账 | 支持 |
 | 追加附件到已有应收、部分到账、批次提交与核销 | 支持 |
+| 批次撤回提交与作废、作废只读快照 | 支持（均需填 `reason`；作废不可恢复，快照不含附件、不可导出） |
 | 工资到账截图推断并核销 | 支持（建议，不自动入账） |
 | 银行转账附言拆单核销到已提交报销应收 | 支持（建议，不自动入账；缺匹配则整笔阻止） |
 | 薪资计划按月补齐已提交工资应收，同月不重复 | 支持（调用 sync，不靠后台定时任务） |

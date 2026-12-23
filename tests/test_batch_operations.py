@@ -58,6 +58,38 @@ def test_batch_filters_and_kind_label(client, auth):
     assert [b["period"] for b in searched] == ["2026-06"]
 
 
+def test_batch_overdue_filter(client, auth):
+    """overdue=true 只保留存在逾期未结清应收的批次。"""
+    company = _company(client, auth, name="逾期筛选公司")
+    may = _receivable(client, auth, company["id"], "逾期报销", 100.0, "2026-05")
+    june = _receivable(client, auth, company["id"], "未逾期报销", 200.0, "2026-06")
+    overdue = client.post(
+        "/api/batches",
+        json={
+            "company_id": company["id"], "period": "2026-05", "receivable_ids": [may["id"]],
+            "submit": True, "submitted_on": "2026-05-05", "expected_on": "2026-11-20",
+        },
+        headers=auth,
+    )
+    assert overdue.status_code == 200, overdue.text
+    normal = client.post(
+        "/api/batches",
+        json={
+            "company_id": company["id"], "period": "2026-06", "receivable_ids": [june["id"]],
+            "submit": True, "submitted_on": "2026-11-20", "expected_on": "2026-12-10",
+        },
+        headers=auth,
+    )
+    assert normal.status_code == 200, normal.text
+
+    all_batches = {b["id"]: b for b in client.get("/api/batches", headers=auth).json()}
+    assert all_batches[overdue.json()["batch_id"]]["overdue_count"] == 1
+    assert all_batches[normal.json()["batch_id"]]["overdue_count"] == 0
+
+    only_overdue = client.get("/api/batches", params={"overdue": "true"}, headers=auth).json()
+    assert [b["id"] for b in only_overdue] == [overdue.json()["batch_id"]]
+
+
 def test_batch_draft_retry_and_delete(client, auth, monkeypatch):
     company = _company(client, auth)
     calls = []

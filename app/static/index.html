@@ -1153,7 +1153,7 @@
       </div>
       <div class="p-5 overflow-y-auto">
         <div class="flex items-center justify-between mb-3"><div class="text-xs text-slate-500">{{ batchDetail?.items.length }} 笔 · 提交 {{ batchDetail?.submitted_on || '-' }} · 预计 {{ batchDetail?.expected_on || '-' }}</div><div class="text-lg font-bold num">¥{{ money(batchDetail?.amount) }}</div></div>
-        <div v-if="batchDetail?.has_payments && !batchDetail?.can_edit_items" class="mb-3 text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">已有到账记录，不能拆分、撤回提交或取消。</div>
+        <div v-if="batchDetail?.has_payments && !batchDetail?.can_edit_items" class="mb-3 text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">已有到账记录，不能拆分、撤回提交或作废。</div>
         <div v-if="batchDetail?.status==='cancelled'" class="mb-3 flex items-center justify-between text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2"><span>批次已作废，票据已移除，无可查看或导出的应收明细。</span><button @click="openSnapshot(batchDetail)" class="shrink-0 ml-3 px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-white">快照</button></div>
         <table v-if="batchDetail?.status!=='cancelled'" class="w-full text-xs">
           <thead class="bg-slate-50 text-slate-500"><tr><th class="text-left px-2 py-2">日期</th><th class="text-left px-2 py-2">归属月</th><th class="text-left px-2 py-2">事项</th><th class="text-right px-2 py-2">金额</th><th class="text-center px-2 py-2">状态</th><th v-if="batchDetail?.can_edit_items" class="text-right px-2 py-2">操作</th></tr></thead>

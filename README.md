@@ -160,7 +160,6 @@ app/
   models.py                数据模型（金额均为整数分 *_cents）
   schemas.py               请求模型
   database.py              SQLite 引擎与会话
-  alembic/                 数据库版本迁移（alembic.ini）
   services/
     ai_service.py          多模态识别与 JSON 归一化
     ai_config.py           用户/系统级 AI 配置
@@ -178,6 +177,7 @@ app/
     download_tokens.py     一次性签名下载
     audit.py / migrations.py 审计与历史兼容层
   static/index.html        Vue 3 单页界面
+alembic/                   数据库版本迁移（alembic.ini 在仓库根目录）
 tests/                     接口、状态机、到账与 Agent 故事测试
 tests/fixtures/invoices/   可复用发票夹具
 docs/USER_GUIDE.md         使用指南（应用内帮助的唯一正文）
