@@ -2,6 +2,8 @@
 
 import io
 import json
+import tempfile
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -131,10 +133,10 @@ def test_unknown_doc_type_falls_back_to_other_and_new_types_kept():
 
 
 def _pdf_text(lines) -> str:
-    document = fitz.open(stream=make_pdf(lines), filetype="pdf")
-    text = document[0].get_text("text", sort=True)
-    document.close()
-    return text
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "sample.pdf"
+        path.write_bytes(make_pdf(lines))
+        return extractor.extract_pdf_text(str(path))
 
 
 # ---------------------------------------------------------------------------

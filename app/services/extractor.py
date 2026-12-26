@@ -51,6 +51,41 @@ def is_valid_file_by_pattern(filename: str, patterns_str: str) -> bool:
     return False
 
 
+def _page_text_by_lines(page) -> str:
+    """按文本行整体取字，再把纵向重叠的行归为同一排、按横坐标从左到右排列。
+
+    逐字符排序在 PyMuPDF 2.x 中会把横向重叠的左右两栏字符交错在一起，
+    以文本行为单位可以保持每一栏内容完整。
+    """
+    lines = []
+    for block in page.get_text("dict").get("blocks", []):
+        if block.get("type", 0) != 0:
+            continue
+        for line in block.get("lines", []):
+            text = "".join(span.get("text", "") for span in line.get("spans", []))
+            if not text.strip():
+                continue
+            x0, y0, _, y1 = line["bbox"]
+            lines.append((y0, y1, x0, text.strip()))
+    lines.sort(key=lambda item: (item[0], item[2]))
+
+    rows: list[dict] = []
+    for y0, y1, x0, text in lines:
+        height = max(y1 - y0, 1.0)
+        for row in rows:
+            overlap = min(row["y1"], y1) - max(row["y0"], y0)
+            if overlap > 0.5 * min(height, max(row["y1"] - row["y0"], 1.0)):
+                row["items"].append((x0, text))
+                row["y0"] = min(row["y0"], y0)
+                row["y1"] = max(row["y1"], y1)
+                break
+        else:
+            rows.append({"y0": y0, "y1": y1, "items": [(x0, text)]})
+    return "\n".join(
+        "   ".join(text for _, text in sorted(row["items"], key=lambda item: item[0])) for row in rows
+    )
+
+
 def extract_pdf_text(pdf_path: str, max_pages: int = MAX_TEXT_PAGES) -> str:
     """按版面坐标排序提取文本层，左右并排的栏目会留在同一行并以多个空格分隔。"""
     if fitz is None:
@@ -59,7 +94,7 @@ def extract_pdf_text(pdf_path: str, max_pages: int = MAX_TEXT_PAGES) -> str:
         with fitz.open(pdf_path) as document:
             parts = []
             for index in range(min(len(document), max_pages)):
-                text = document.load_page(index).get_text("text", sort=True)
+                text = _page_text_by_lines(document.load_page(index))
                 if text and text.strip():
                     parts.append(text)
             return "\n".join(parts)
